@@ -62,6 +62,7 @@ window.addEventListener("resize",resize);
 
 let player={x:1250,y:1250,hp:100,angle:0};
 let enemies=[],bullets=[],others={};
+let serverEnemies=[],serverBullets=[];
 let keys={},mouse={x:0,y:0};
 let angle=0,running=false,multiplayer=false;
 let socket=null,lastDamage=0,lastShot=0;
@@ -132,19 +133,16 @@ function startGame(){
  }
 
  if(multiplayer && socket){
-  socket.on("players",data=>others=data);
-  socket.on("shot",data=>{
-   if(!socket || data.id===socket.id)return;
-   bullets.push({
-    x:data.x+Math.cos(data.angle)*25,
-    y:data.y+Math.sin(data.angle)*25,
-    dx:Math.cos(data.angle)*13,
-    dy:Math.sin(data.angle)*13,
-    remote:true
-   });
+  socket.on("roomState",data=>{
+    others=data.players || {};
+    serverEnemies=data.enemies || [];
+    serverBullets=data.bullets || [];
+
+    if(others[socket.id]){
+      player.hp=others[socket.id].hp;
+    }
   });
- }
- running=true;
+} running=true;
  requestAnimationFrame(loop);
 }
 
@@ -173,9 +171,11 @@ canvas.addEventListener("mousedown",()=>{
   dx:Math.cos(angle)*13,
   dy:Math.sin(angle)*13
  };
- bullets.push(b);
- if(multiplayer && socket && socket.connected){
+if(multiplayer && socket && socket.connected){
   socket.emit("shoot");
+}else{
+  bullets.push(b);
+}
  }
 });
 
@@ -282,7 +282,7 @@ function draw(){
  ctx.strokeRect(-cx,-cy,WORLD,WORLD);
 
  document.getElementById("hp").textContent=player.hp;
- document.getElementById("count").textContent=multiplayer?"--":enemies.length;
+document.getElementById("count").textContent=multiplayer?serverEnemies.length:enemies.length;
  document.getElementById("playersCount").textContent=multiplayer?Object.keys(others).length:1;
  document.getElementById("status").textContent=multiplayer?"MULTIPLAYER":"SOLO";
 }
