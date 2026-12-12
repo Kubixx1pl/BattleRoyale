@@ -1,0 +1,298 @@
+
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Battle Royale 2D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#17251c;color:white;font-family:Arial;overflow:hidden}
+#menu{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;background:linear-gradient(135deg,#14251a,#315c32);z-index:5}
+h1{font-size:48px;color:#a8f078;text-align:center}
+.menuBtn{width:280px;padding:17px;margin:9px;border:2px solid #a8f078;border-radius:12px;background:#356b3c;color:white;font-size:21px;cursor:pointer}
+#dialog{display:none;background:#203b27;padding:20px;border-radius:15px;width:320px;text-align:center}
+input{width:100%;padding:13px;margin:12px 0;border-radius:7px;border:0;font-size:16px}
+#game{display:none}
+canvas{display:block;background:#568b42}
+#hud{position:absolute;top:12px;left:12px;background:#000b;padding:12px;border-radius:9px;font-size:17px;line-height:1.6}
+#back{position:absolute;right:12px;top:12px;padding:10px;cursor:pointer}
+</style>
+</head>
+<body>
+
+<div id="menu">
+<h1>BATTLE ROYALE</h1>
+<button class="menuBtn" onclick="startSolo()">GRAJ SAM</button>
+<button class="menuBtn" onclick="createRoom()">STWÓRZ SERWER</button>
+<button class="menuBtn" onclick="showDialog()">GRAJ Z INNYMI</button>
+<div id="dialog">
+<h2>DOŁĄCZ DO SERWERA</h2>
+<p>Kod pokoju:</p>
+<input id="address" placeholder="br-4827.game">
+<button class="menuBtn" onclick="joinRoom()">POŁĄCZ</button>
+<button class="menuBtn" onclick="hideDialog()">WRÓĆ</button>
+<p id="error"></p>
+</div>
+</div>
+
+<div id="game">
+<div id="hud">
+❤️ HP: <span id="hp">100</span><br>
+👾 Stworki: <span id="count">0</span><br>
+👥 Gracze: <span id="playersCount">1</span><br>
+<span id="status">SOLO</span>
+</div>
+<button id="back" onclick="backMenu()">MENU</button>
+<canvas id="canvas"></canvas>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+const WORLD=2500;
+
+function resize(){
+ canvas.width=innerWidth;
+ canvas.height=innerHeight;
+}
+resize();
+window.addEventListener("resize",resize);
+
+let player={x:1250,y:1250,hp:100,angle:0};
+let enemies=[],bullets=[],others={};
+let keys={},mouse={x:0,y:0};
+let angle=0,running=false,multiplayer=false;
+let socket=null,lastDamage=0,lastShot=0;
+
+function showDialog(){document.getElementById("dialog").style.display="block"}
+function hideDialog(){document.getElementById("dialog").style.display="none"}
+
+function disconnect(){
+ if(socket){socket.disconnect();socket=null}
+ others={};
+}
+
+function connect(){
+ return new Promise((resolve,reject)=>{
+  socket=io(location.origin);
+  socket.once("connect",resolve);
+  socket.once("connect_error",()=>{
+   socket.disconnect();socket=null;reject();
+  });
+ });
+}
+
+function startSolo(){
+ disconnect();
+ multiplayer=false;
+ startGame();
+}
+
+async function createRoom(){
+ try{
+  await connect();
+  socket.emit("createRoom",result=>{
+   if(!result.success)return;
+   multiplayer=true;
+   alert("TWÓJ KOD SERWERA: "+result.code);
+   startGame();
+  });
+ }catch(e){alert("Brak połączenia z serwerem!")}
+}
+
+async function joinRoom(){
+ const code=document.getElementById("address").value.trim();
+ if(!code)return;
+ try{
+  await connect();
+  socket.emit("joinRoom",code,result=>{
+   if(!result.success){
+    document.getElementById("error").textContent=result.error;
+    disconnect();return;
+   }
+   multiplayer=true;
+   startGame();
+  });
+ }catch(e){
+  document.getElementById("error").textContent="Brak połączenia z serwerem!";
+ }
+}
+
+function startGame(){
+ document.getElementById("menu").style.display="none";
+ document.getElementById("game").style.display="block";
+
+ player={x:1250,y:1250,hp:100,angle:0};
+ bullets=[];enemies=[];
+
+ for(let i=0;i<15;i++){
+  enemies.push({x:100+Math.random()*2300,y:100+Math.random()*2300,hp:200});
+ }
+
+ if(multiplayer && socket){
+  socket.on("players",data=>others=data);
+  socket.on("shot",data=>{
+   if(!socket || data.id===socket.id)return;
+   bullets.push({
+    x:data.x+Math.cos(data.angle)*25,
+    y:data.y+Math.sin(data.angle)*25,
+    dx:Math.cos(data.angle)*13,
+    dy:Math.sin(data.angle)*13,
+    remote:true
+   });
+  });
+ }
+ running=true;
+ requestAnimationFrame(loop);
+}
+
+function backMenu(){
+ running=false;
+ disconnect();
+ multiplayer=false;
+ document.getElementById("game").style.display="none";
+ document.getElementById("menu").style.display="flex";
+ hideDialog();
+}
+
+window.addEventListener("keydown",e=>keys[e.key.toLowerCase()]=true);
+window.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+
+canvas.addEventListener("mousemove",e=>{
+ mouse.x=e.clientX;mouse.y=e.clientY;
+});
+
+canvas.addEventListener("mousedown",()=>{
+ if(!running || Date.now()-lastShot<250)return;
+ lastShot=Date.now();
+ const b={
+  x:player.x+Math.cos(angle)*25,
+  y:player.y+Math.sin(angle)*25,
+  dx:Math.cos(angle)*13,
+  dy:Math.sin(angle)*13
+ };
+ bullets.push(b);
+ if(multiplayer && socket && socket.connected){
+  socket.emit("shoot");
+ }
+});
+
+function distance(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+
+function update(){
+ if(keys.w||keys.arrowup)player.y-=4;
+ if(keys.s||keys.arrowdown)player.y+=4;
+ if(keys.a||keys.arrowleft)player.x-=4;
+ if(keys.d||keys.arrowright)player.x+=4;
+
+ player.x=Math.max(15,Math.min(WORLD-15,player.x));
+ player.y=Math.max(15,Math.min(WORLD-15,player.y));
+
+ angle=Math.atan2(mouse.y-canvas.height/2,mouse.x-canvas.width/2);
+ player.angle=angle;
+
+ if(multiplayer && socket && socket.connected){
+  socket.emit("move",{x:player.x,y:player.y,angle});
+ }
+
+ let now=Date.now();
+
+ if(!multiplayer){
+  enemies.forEach(e=>{
+   let d=distance(player,e);
+   if(d>20){
+    e.x+=(player.x-e.x)/d*1.1;
+    e.y+=(player.y-e.y)/d*1.1;
+   }else if(now-lastDamage>1000){
+    player.hp-=5;lastDamage=now;
+   }
+  });
+
+  bullets.forEach(b=>{
+   b.x+=b.dx;b.y+=b.dy;
+   if(!b.remote){
+    enemies.forEach(e=>{
+     if(e.hp>0 && distance(b,e)<20){
+      e.hp-=15;b.dead=true;
+     }
+    });
+   }
+  });
+  enemies=enemies.filter(e=>e.hp>0);
+ }else{
+  bullets.forEach(b=>{b.x+=b.dx;b.y+=b.dy});
+ }
+
+ bullets=bullets.filter(b=>!b.dead && b.x>=0 && b.y>=0 && b.x<=WORLD && b.y<=WORLD);
+
+ if(player.hp<=0){
+  player.hp=0;running=false;alert("PRZEGRAŁEŚ!");backMenu();
+ }
+}
+
+function drawPlayer(x,y,camX,camY,color,rotation){
+ ctx.save();
+ ctx.translate(x-camX,y-camY);
+ ctx.rotate(rotation);
+ ctx.fillStyle=color;
+ ctx.fillRect(-13,-13,26,26);
+ ctx.fillStyle="#222";
+ ctx.fillRect(5,-5,25,10);
+ ctx.restore();
+}
+
+function draw(){
+ const cx=player.x-canvas.width/2;
+ const cy=player.y-canvas.height/2;
+
+ ctx.fillStyle="#568b42";
+ ctx.fillRect(0,0,canvas.width,canvas.height);
+
+ ctx.fillStyle="#65994d";
+ for(let i=0;i<500;i++){
+  ctx.fillRect((i*173)%WORLD-cx,(i*293)%WORLD-cy,3,3);
+ }
+
+ if(!multiplayer){
+  enemies.forEach(e=>{
+   ctx.fillStyle="#a32b39";
+   ctx.beginPath();ctx.arc(e.x-cx,e.y-cy,17,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle="black";ctx.fillRect(e.x-cx-20,e.y-cy-27,40,5);
+   ctx.fillStyle="#ff3333";ctx.fillRect(e.x-cx-20,e.y-cy-27,40*e.hp/200,5);
+  });
+ }
+
+ bullets.forEach(b=>{
+  ctx.fillStyle="yellow";
+  ctx.beginPath();ctx.arc(b.x-cx,b.y-cy,5,0,Math.PI*2);ctx.fill();
+ });
+
+ if(multiplayer){
+  Object.entries(others).forEach(([id,p])=>{
+   if(socket && id===socket.id)return;
+   drawPlayer(p.x,p.y,cx,cy,"#ffb52e",p.angle||0);
+  });
+ }
+
+ drawPlayer(player.x,player.y,cx,cy,"#2879ff",angle);
+
+ ctx.strokeStyle="#263c24";ctx.lineWidth=8;
+ ctx.strokeRect(-cx,-cy,WORLD,WORLD);
+
+ document.getElementById("hp").textContent=player.hp;
+ document.getElementById("count").textContent=multiplayer?"--":enemies.length;
+ document.getElementById("playersCount").textContent=multiplayer?Object.keys(others).length:1;
+ document.getElementById("status").textContent=multiplayer?"MULTIPLAYER":"SOLO";
+}
+
+function loop(){
+ if(!running)return;
+ update();draw();
+ requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
+
