@@ -1,0 +1,13 @@
+
+{
+  "name": "battleroyale",
+  "version": "1.0.0",
+  "main": "serwer.js",
+  "scripts": {
+    "start": "node serwer.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}
